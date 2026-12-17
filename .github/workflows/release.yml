@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Extract version
+        id: version
+        run: echo "value=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+
+      - name: Build binaries
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          for GOOS in darwin linux windows; do
+            for GOARCH in amd64 arm64; do
+              NAME="canvas-reader-mcp-${GOOS}-${GOARCH}"
+              BIN="canvas-reader-mcp"
+              if [ "$GOOS" = "windows" ]; then BIN="canvas-reader-mcp.exe"; fi
+
+              mkdir -p "dist/$NAME"
+
+              GOOS=$GOOS GOARCH=$GOARCH go build \
+                -ldflags "-X main.version=$VERSION" \
+                -o "dist/$NAME/$BIN" \
+                ./cmd/canvas-reader-mcp
+
+              if [ "$GOOS" != "windows" ]; then chmod +x "dist/$NAME/$BIN"; fi
+            done
+          done
+
+      - name: Package binaries
+        run: |
+          cd dist
+          for dir in canvas-reader-mcp-*; do
+            if [[ "$dir" == *windows* ]]; then
+              zip -r "$dir.zip" "$dir"
+            else
+              tar -czf "$dir.tar.gz" "$dir"
+            fi
+          done
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Build plugin
+        working-directory: plugin
+        run: bun install && bun run build
+
+      - name: Package plugin
+        run: zip -r plugin.zip plugin/manifest.json plugin/dist/
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            plugin.zip
+            dist/*.tar.gz
+            dist/*.zip
